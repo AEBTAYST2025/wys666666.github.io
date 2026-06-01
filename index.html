@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>植物大战僵尸</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#1a1a2e;display:flex;justify-content:center;align-items:center;height:100vh;font-family:'Microsoft YaHei',sans-serif;overflow:hidden;user-select:none}
+#box{position:relative;width:900px;height:600px;border:3px solid #5d4037;border-radius:12px;overflow:hidden;box-shadow:0 0 40px rgba(0,0,0,0.5)}
+canvas{display:block}
+#bar{position:absolute;top:0;left:0;right:0;height:72px;background:rgba(0,0,0,0.78);display:flex;align-items:center;padding:0 10px;gap:7px;z-index:10}
+.sb{display:flex;align-items:center;gap:7px;background:rgba(0,0,0,0.5);padding:5px 14px;border-radius:20px;color:#ffe082;font-size:19px;font-weight:bold;white-space:nowrap}
+.sb .ic{width:28px;height:28px;background:radial-gradient(circle at 35% 35%,#fff9c4,#ffb300);border-radius:50%;border:2px solid #ff8f00;box-shadow:0 0 10px rgba(255,179,0,0.6)}
+.cd{width:55px;height:66px;background:rgba(255,255,255,0.1);border:2px solid rgba(255,255,255,0.25);border-radius:10px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:all 0.12s;flex-shrink:0}
+.cd:hover{background:rgba(255,255,255,0.28);transform:translateY(-3px)}
+.cd:active{transform:scale(0.93)}
+.cd.sel{border-color:#76ff03;background:rgba(118,255,3,0.25);box-shadow:0 0 16px rgba(118,255,3,0.55);transform:translateY(-4px)}
+.cd.poor{opacity:0.3;cursor:not-allowed;filter:grayscale(0.8);transform:none}
+.cd .em{font-size:24px;line-height:1}
+.cd .pr{font-size:10px;color:#ffd54f;font-weight:bold;margin-top:1px}
+#wt{color:#fff;font-size:13px;margin-left:auto;text-align:right;line-height:1.3;white-space:nowrap}
+#wt small{font-size:11px;color:#aaa;display:block}
+#dbg{position:absolute;top:76px;left:4px;color:#ff0;font-size:10px;z-index:8;pointer-events:none;font-family:monospace;background:rgba(0,0,0,0.5);padding:2px 6px;border-radius:4px}
+#hint{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,0.5);font-size:11px;z-index:5;pointer-events:none;background:rgba(0,0,0,0.4);padding:3px 14px;border-radius:10px}
+.overlay{position:absolute;inset:0;background:rgba(0,0,0,0.85);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:30;color:#fff;gap:16px}
+.overlay h1{font-size:42px}
+.overlay .sub{font-size:18px}
+.overlay button{padding:14px 44px;font-size:18px;border:none;background:#4caf50;color:#fff;border-radius:26px;cursor:pointer;font-weight:bold;transition:all 0.2s}
+.overlay button:hover{transform:scale(1.07);background:#66bb6a}
+</style>
+</head>
+<body>
+<div id="box">
+<canvas id="c"></canvas>
+<div id="bar">
+<div class="sb"><div class="ic"></div><span id="sn">200</span></div>
+<div class="cd" data-p="sunflower"><div class="em">🌻</div><div class="pr">☀50</div></div>
+<div class="cd" data-p="peashooter"><div class="em">🌿</div><div class="pr">☀100</div></div>
+<div class="cd" data-p="cornpult"><div class="em">🌽</div><div class="pr">☀100</div></div>
+<div class="cd" data-p="potatomine"><div class="em">💣</div><div class="pr">☀25</div></div>
+<div class="cd" data-p="wallnut"><div class="em">🛡️</div><div class="pr">☀50</div></div>
+<div class="cd" data-p="shovel" style="border-color:#ff8a65;"><div class="em">🔧</div><div class="pr">铲除</div></div>
+<div id="wt">⏳ 准备<small>10秒后出僵尸</small></div>
+</div>
+<div id="dbg"></div>
+<div id="hint">💡 选卡片→点草坪放置 | 🔧铲子→点植物铲除(返半价) | 点阳光收集 | 右键取消 | 🌽黄油晕 | 💣地雷秒杀</div>
+</div>
+<script>
+(function(){
+'use strict';
+const ca=document.getElementById('c'),ctx=ca.getContext('2d'),box=document.getElementById('box');
+ca.width=900;ca.height=600;
+const COLS=9,ROWS=5,BH=72,CW=88,CH=101,GX=54,GY=80;
+const COST={sunflower:50,peashooter:100,cornpult:100,potatomine:25,wallnut:50,shovel:0};
+
+// ====== 状态 ======
+let sun=200,sel=null,over=false;
+let wave=0,waveCD=10,waveTotal=0,waveSpawned=0,spawnCD=0,kills=0,natCd=4;
+let plants=[],zombies=[],bullets=[],suns=[],parts=[];
+
+function gx(c){return GX+c*CW}
+function gy(r){return GY+r*CH}
+function cell(mx,my){let c=Math.floor((mx-GX)/CW),r=Math.floor((my-GY)/CH);return(c>=0&&c<COLS&&r>=0&&r<ROWS)?{c,r}:null}
+function plantAt(c,r){return plants.find(p=>p.c===c&&p.r===r&&p.alive)}
+function ri(a,b){return Math.floor(Math.random()*(b-a+1))+a}
+
+// ====== 阳光 ======
+class Sun{
+constructor(x,y,ty,v=50){this.x=x;this.y=y;this.ty=ty;this.v=v;this.life=10;this.falling=ty>y;this.got=false;this.s=1}
+up(dt){if(this.got){this.s-=dt*6;return this.s<=0}this.life-=dt;if(this.life<2)this.s=Math.max(0,this.life/2);if(this.falling&&this.y<this.ty){this.y+=dt*70;if(this.y>=this.ty){this.y=this.ty;this.falling=false}}return this.life<=0}
+draw(){ctx.save();ctx.translate(this.x,this.y);ctx.scale(this.s,this.s);let g1=ctx.createRadialGradient(0,0,4,0,0,20);g1.addColorStop(0,'rgba(255,255,220,0.85)');g1.addColorStop(0.5,'rgba(255,179,0,0.3)');g1.addColorStop(1,'rgba(255,179,0,0)');ctx.fillStyle=g1;ctx.beginPath();ctx.arc(0,0,20,0,Math.PI*2);ctx.fill();let g2=ctx.createRadialGradient(-2,-3,2,0,0,14);g2.addColorStop(0,'#fffde7');g2.addColorStop(0.5,'#ffd54f');g2.addColorStop(1,'#f57f17');ctx.fillStyle=g2;ctx.beginPath();ctx.arc(0,0,14,0,Math.PI*2);ctx.fill();ctx.fillStyle='#5d4037';ctx.beginPath();ctx.arc(-3,-2,2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(3,-2,2,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5d4037';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,2,5,0.1*Math.PI,0.9*Math.PI);ctx.stroke();ctx.restore()}
+hit(mx,my){return Math.hypot(mx-this.x,my-this.y)<20}
+}
+
+// ====== 粒子 ======
+class Part{
+constructor(x,y,clr,life=0.5){this.x=x;this.y=y;this.vx=(Math.random()-0.5)*180;this.vy=(Math.random()-0.5)*180-60;this.life=life;this.max=life;this.clr=clr;this.size=ri(2,5)}
+up(dt){this.x+=this.vx*dt;this.y+=this.vy*dt;this.vy+=280*dt;this.life-=dt;return this.life<=0}
+draw(){let a=this.life/this.max;ctx.fillStyle=this.clr.replace('1)',a+')');ctx.beginPath();ctx.arc(this.x,this.y,this.size*a,0,Math.PI*2);ctx.fill()}
+}
+
+// ====== 植物 ======
+class Plant{
+constructor(c,r,t){
+this.c=c;this.r=r;this.t=t;this.alive=true;this.timer=0;this.shake=0;this.armed=false;this.armTimer=0;
+let cfg={sunflower:[100,100],peashooter:[100,100],cornpult:[100,100],potatomine:[100,100],wallnut:[500,500]};
+let c2=cfg[t]||[100,100];
+this.hp=c2[0];this.maxHp=c2[1];
+if(t==='sunflower')this.timer=ri(3,5);
+if(t==='peashooter')this.timer=0.6;
+if(t==='cornpult')this.timer=1.5;
+if(t==='potatomine')this.armTimer=14;
+}
+cx(){return gx(this.c)+CW/2}
+cy(){return gy(this.r)+CH/2}
+up(dt){
+if(!this.alive)return;
+if(this.shake>0)this.shake=Math.max(0,this.shake-dt*8);
+this.timer-=dt;
+if(this.t==='sunflower'&&this.timer<=0){suns.push(new Sun(this.cx()+ri(-20,20),this.cy()-30,this.cy()-5+ri(10,35),50));this.timer=ri(10,15);for(let i=0;i<5;i++)parts.push(new Part(this.cx(),this.cy()-15,'rgba(255,235,59,1)',0.35))}
+if(this.t==='peashooter'&&this.timer<=0){if(zombies.some(z=>z.alive&&z.r===this.r&&z.x>gx(this.c))){bullets.push(new Bullet(this.cx()+30,this.cy()-5,this.r,'pea'));this.timer=1.1}}
+if(this.t==='cornpult'&&this.timer<=0){let tg=zombies.filter(z=>z.alive&&z.r===this.r);if(tg.length>0){bullets.push(new Bullet(this.cx()+10,this.cy()-25,this.r,Math.random()<0.25?'butter':'corn'));this.timer=2.6}}
+if(this.t==='potatomine'&&!this.armed){this.armTimer-=dt;if(this.armTimer<=0){this.armed=true;for(let i=0;i<8;i++)parts.push(new Part(this.cx(),this.cy(),'rgba(255,87,34,1)',0.5))}}
+if(this.t==='potatomine'&&this.armed){for(let z of zombies){if(!z.alive||z.r!==this.r)continue;if(Math.abs(z.x-this.cx())<CW/2){z.hurt(1800);this.alive=false;for(let i=0;i<20;i++)parts.push(new Part(this.cx(),this.cy(),'rgba(255,152,0,1)',0.7));return}}}
+}
+draw(){
+if(!this.alive)return;
+let x=this.cx(),y=this.cy()+Math.sin(Date.now()/30+this.c)*this.shake*3;
+ctx.save();ctx.translate(x,y);
+if(this.hp<this.maxHp){let bw=44;ctx.fillStyle='#333';ctx.fillRect(-bw/2,-CH/2+6,bw,5);ctx.fillStyle=(this.hp/this.maxHp)>0.3?'#4caf50':'#f44336';ctx.fillRect(-bw/2,-CH/2+6,bw*(this.hp/this.maxHp),5)}
+if(this.t==='sunflower')this.dSF();
+else if(this.t==='peashooter')this.dPea();
+else if(this.t==='cornpult')this.dCorn();
+else if(this.t==='potatomine')this.dMine();
+else if(this.t==='wallnut')this.dWall();
+ctx.restore();
+}
+dSF(){for(let i=0;i<10;i++){let a=i/10*Math.PI*2+Math.sin(Date.now()/1800)*0.1;ctx.fillStyle='#ffeb3b';ctx.beginPath();ctx.ellipse(Math.cos(a)*22,Math.sin(a)*22,11,7,a,0,Math.PI*2);ctx.fill()}let cg=ctx.createRadialGradient(0,0,3,0,0,14);cg.addColorStop(0,'#5d4037');cg.addColorStop(0.6,'#795548');cg.addColorStop(1,'#8d6e63');ctx.fillStyle=cg;ctx.beginPath();ctx.arc(0,0,14,0,Math.PI*2);ctx.fill();ctx.fillStyle='#3e2723';ctx.beginPath();ctx.arc(-4,-3,2.5,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(4,-3,2.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#3e2723';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,1,6,0.1*Math.PI,0.9*Math.PI);ctx.stroke();ctx.strokeStyle='#4caf50';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(0,16);ctx.lineTo(0,41);ctx.stroke();ctx.fillStyle='#66bb6a';ctx.beginPath();ctx.ellipse(6,31,10,5,0.3,0,Math.PI*2);ctx.fill()}
+dPea(){let hg=ctx.createRadialGradient(-2,-6,3,0,-4,18);hg.addColorStop(0,'#a5d6a7');hg.addColorStop(0.7,'#4caf50');hg.addColorStop(1,'#2e7d32');ctx.fillStyle=hg;ctx.beginPath();ctx.arc(0,-4,18,0,Math.PI*2);ctx.fill();ctx.fillStyle='#388e3c';ctx.fillRect(10,-11,18,14);ctx.fillStyle='#2e7d32';ctx.beginPath();ctx.arc(28,-4,7,0,Math.PI*2);ctx.fill();ctx.fillStyle='#111';ctx.beginPath();ctx.arc(26,-4,2.5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-5,-9,7,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(7,-9,7,0,Math.PI*2);ctx.fill();ctx.fillStyle='#1b5e20';ctx.beginPath();ctx.arc(-3,-9,3.5,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(9,-9,3.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4caf50';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(0,12);ctx.lineTo(0,39);ctx.stroke()}
+dCorn(){ctx.fillStyle='#f9a825';ctx.fillRect(-8,-8,16,14);ctx.fillStyle='#ffcc02';ctx.beginPath();ctx.arc(0,-1,9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ff8f00';for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(-3+i*3,-1,1.5,0,Math.PI*2);ctx.fill()}let armAng=-0.6+Math.sin(Date.now()/400)*0.3;ctx.strokeStyle='#795548';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(6,0);ctx.lineTo(6+Math.cos(armAng)*18,Math.sin(armAng)*18);ctx.stroke();ctx.fillStyle='#a1887f';ctx.beginPath();ctx.arc(6+Math.cos(armAng)*18,Math.sin(armAng)*18,5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-4,-6,6,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(6,-6,6,0,Math.PI*2);ctx.fill();ctx.fillStyle='#3e2723';ctx.beginPath();ctx.arc(-2,-6,3,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(8,-6,3,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4caf50';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(0,10);ctx.lineTo(0,36);ctx.stroke()}
+dMine(){let prog=this.armTimer/14;if(this.armed){let blink=Math.sin(Date.now()/300)>0;ctx.fillStyle=blink?'#ff5722':'#bf360c';ctx.beginPath();ctx.arc(0,0,16,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-5,-3,3,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(5,-3,3,0,Math.PI*2);ctx.fill();ctx.fillStyle='#d32f2f';ctx.beginPath();ctx.arc(-5,-3,1.5,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(5,-3,1.5,0,Math.PI*2);ctx.fill();ctx.fillStyle=blink?'#ffeb3b':'#ff9800';ctx.fillRect(-12,-16,6,4);ctx.fillRect(6,-16,6,4)}else{let sz=5+prog*11;ctx.fillStyle='#8d6e63';ctx.beginPath();ctx.arc(0,2,sz,0,Math.PI*2);ctx.fill();ctx.fillStyle='#5d4037';ctx.beginPath();ctx.arc(0,0,sz*0.9,0,Math.PI*2);ctx.fill();if(prog>0.5){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-sz*0.25,-sz*0.15,sz*0.2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(sz*0.25,-sz*0.15,sz*0.2,0,Math.PI*2);ctx.fill();ctx.fillStyle='#3e2723';ctx.beginPath();ctx.arc(-sz*0.25,-sz*0.15,sz*0.1,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(sz*0.25,-sz*0.15,sz*0.1,0,Math.PI*2);ctx.fill()}ctx.strokeStyle='rgba(255,255,255,0.5)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,sz+4,-Math.PI/2,-Math.PI/2+prog*Math.PI*2);ctx.stroke()}ctx.strokeStyle='#4caf50';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(0,12);ctx.lineTo(0,34);ctx.stroke()}
+dWall(){let bg=ctx.createRadialGradient(-2,-2,2,0,0,21);bg.addColorStop(0,'#efebe9');bg.addColorStop(0.5,'#a1887f');bg.addColorStop(1,'#5d4037');ctx.fillStyle=bg;ctx.beginPath();ctx.arc(0,0,21,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4e342e';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-10,11);ctx.quadraticCurveTo(-3,15,5,7);ctx.stroke();ctx.beginPath();ctx.moveTo(5,-13);ctx.quadraticCurveTo(10,-7,6,1);ctx.stroke();ctx.fillStyle='#3e2723';ctx.beginPath();ctx.arc(-7,-4,3.5,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(7,-4,3.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#3e2723';ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,7,11,0.15*Math.PI,0.85*Math.PI);ctx.stroke()}
+hurt(n){this.hp-=n;this.shake=1;if(this.hp<=0){this.alive=false;for(let i=0;i<14;i++)parts.push(new Part(this.cx(),this.cy(),'rgba(76,175,80,1)'))}}
+}
+
+// ====== 子弹 ======
+class Bullet{
+constructor(x,y,r,type){this.x=x;this.y=y;this.r=r;this.type=type;this.spd=type==='butter'?250:type==='corn'?220:350;this.dmg=(type==='butter'||type==='corn')?20:25;this.alive=true;this.oy=y;this.time=0;this.stuns=type==='butter'}
+up(dt){this.time+=dt;if(this.type==='corn'||this.type==='butter'){this.x+=this.spd*dt;this.y=this.oy-Math.sin(Math.min(this.time*1.8,Math.PI))*50;if(this.x>ca.width+30){this.alive=false;return}}else{this.x+=this.spd*dt;if(this.x>ca.width+30){this.alive=false;return}}for(let z of zombies){if(!z.alive||z.r!==this.r)continue;if(Math.abs(this.x-z.x)<24&&Math.abs(this.y-z.y)<30){z.hurt(this.dmg);this.alive=false;if(this.stuns){z.stunTimer=2;z.stunned=true}parts.push(new Part(this.x,this.y,'rgba(255,235,59,1)',0.25));return}}}
+draw(){if(this.type==='pea'){let g=ctx.createRadialGradient(this.x-2,this.y-2,2,this.x,this.y,8);g.addColorStop(0,'#cddc39');g.addColorStop(0.6,'#7cb342');g.addColorStop(1,'#33691e');ctx.fillStyle=g;ctx.beginPath();ctx.arc(this.x,this.y,8,0,Math.PI*2);ctx.fill()}else if(this.type==='corn'){ctx.fillStyle='#ffcc02';ctx.beginPath();ctx.arc(this.x,this.y,7,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ff8f00';ctx.beginPath();ctx.arc(this.x,this.y,3,0,Math.PI*2);ctx.fill()}else if(this.type==='butter'){ctx.fillStyle='#ffe57f';ctx.beginPath();ctx.arc(this.x,this.y,9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ffd54f';ctx.fillRect(this.x-5,this.y-5,10,10)}}
+}
+
+// ====== 僵尸 ======
+class Zombie{
+constructor(row){this.x=ca.width+ri(30,280);this.y=gy(row)+CH/2;this.r=row;this.hp=100+(wave-1)*25;this.maxHp=this.hp;this.spd=20+ri(0,12)+(wave-1)*2;this.alive=true;this.eating=false;this.eatCd=0;this.wob=Math.random()*Math.PI*2;this.stunned=false;this.stunTimer=0}
+up(dt){if(!this.alive)return;if(this.stunned){this.stunTimer-=dt;if(this.stunTimer<=0)this.stunned=false;return}this.wob+=dt*3;let col=Math.floor((this.x-GX)/CW);let p=(col>=0&&col<COLS)?plantAt(col,this.r):null;let dist=p?(this.x-gx(col)):999;if(p&&dist>0&&dist<CW-5){this.eating=true;this.eatCd+=dt;if(this.eatCd>0.7){p.hurt(60);this.eatCd=0}}else{this.eating=false;this.eatCd=0}if(!this.eating)this.x-=this.spd*dt;if(this.x<20){this.alive=false;lose()}}
+draw(){if(!this.alive)return;ctx.save();ctx.translate(this.x,this.y+Math.sin(this.wob)*2.5);let bw=36;ctx.fillStyle='#222';ctx.fillRect(-bw/2,-44,bw,5);ctx.fillStyle='#e53935';ctx.fillRect(-bw/2,-44,bw*(this.hp/this.maxHp),5);ctx.fillStyle='#5d7a3a';ctx.fillRect(-10,5,20,27);let aa=this.eating?Math.sin(Date.now()/80)*0.5:0;ctx.fillStyle='#6b8e23';ctx.save();ctx.translate(-10,10);ctx.rotate(-0.3+aa);ctx.fillRect(-4,0,8,21);ctx.restore();ctx.save();ctx.translate(10,10);ctx.rotate(0.3-aa);ctx.fillRect(-4,0,8,21);ctx.restore();let hg=ctx.createRadialGradient(-1,-14,3,0,-9,16);hg.addColorStop(0,'#aed581');hg.addColorStop(0.8,'#558b2f');hg.addColorStop(1,'#2e5d1e');ctx.fillStyle=hg;ctx.beginPath();ctx.arc(0,-10,16,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ffeb3b';ctx.beginPath();ctx.arc(-5,-15,5,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(5,-15,5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#c62828';ctx.beginPath();ctx.arc(-5,-15,2.3,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(5,-15,2.3,0,Math.PI*2);ctx.fill();ctx.fillStyle='#3e2723';ctx.beginPath();ctx.arc(0,-3,7,0,Math.PI);ctx.fill();if(this.stunned){ctx.fillStyle='rgba(255,224,130,0.8)';ctx.beginPath();ctx.arc(0,-22,9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ffd54f';ctx.font='bold 10px sans-serif';ctx.fillText('💫',-6,-18);ctx.fillStyle='rgba(255,235,59,0.35)';ctx.fillRect(-10,5,20,27)}ctx.restore()}
+hurt(n){this.hp-=n;if(this.hp<=0){this.alive=false;kills++;for(let i=0;i<7;i++)parts.push(new Part(this.x,this.y,'rgba(139,195,74,1)',0.4))}}
+}
+
+// ====== 波次(极简) ======
+function updateWave(dt){
+if(over)return;
+if(waveCD>0){
+waveCD-=dt;
+// 实时更新倒计时显示
+let sec=Math.ceil(waveCD);
+if(wave===0)document.getElementById('wt').innerHTML=`⏳ 准备<small>${sec}秒后出僵尸</small>`;
+else document.getElementById('wt').innerHTML=`🌊 波次 ${wave}<small>下一波 ${sec}秒后</small>`;
+return;
+}
+if(waveTotal===0){wave++;if(wave>10){wingame();return}waveTotal=3+wave*3;waveSpawned=0;spawnCD=0.5;document.getElementById('wt').innerHTML=`🌊 波次 ${wave}<small>${waveTotal}只僵尸</small>`}
+if(waveSpawned<waveTotal){spawnCD-=dt;if(spawnCD<=0){zombies.push(new Zombie(ri(0,ROWS-1)));waveSpawned++;spawnCD=ri(0.5,2.0)}}
+if(waveSpawned>=waveTotal&&!zombies.some(z=>z.alive)){waveTotal=0;waveSpawned=0;waveCD=2.5;document.getElementById('wt').innerHTML=`🌊 波次 ${wave}<small>全灭! 下一波…</small>`}
+}
+
+// ====== 系统 ======
+function skySun(){suns.push(new Sun(ri(80,ca.width-80),-25,ri(GY+30,GY+ROWS*CH-30),50))}
+function lose(){if(!over){over=true;showEnd(false)}}
+function wingame(){if(!over){over=true;showEnd(true)}}
+function showEnd(w){let el=document.createElement('div');el.className='overlay';el.innerHTML=`<h1>${w?'🎉 你赢了！':'💀 游戏结束'}</h1><div class="sub">消灭: ${kills}只 | 波次: ${wave}</div><button id="brestart">🔄 再来一局</button>`;box.appendChild(el);document.getElementById('brestart').onclick=()=>location.reload()}
+
+// ====== 主循环 ======
+let lastT=0;
+function loop(t){
+let dt=(t-lastT)/1000;if(lastT===0)dt=1/60;lastT=t;dt=Math.min(dt,0.1);
+if(!over){
+updateWave(dt);  // ★ 只调用一次，不区分phase
+natCd-=dt;if(natCd<=0){skySun();natCd=ri(5,8)}
+plants.forEach(p=>p.up(dt));
+bullets.forEach(b=>b.up(dt));bullets=bullets.filter(b=>b.alive);
+zombies.forEach(z=>z.up(dt));
+suns=suns.filter(s=>!s.up(dt));
+parts=parts.filter(p=>!p.up(dt));
+plants=plants.filter(p=>p.alive);
+zombies=zombies.filter(z=>z.alive);
+}
+draw();updateUI();
+// 屏幕调试
+document.getElementById('dbg').textContent=`波次:${wave} CD:${waveCD.toFixed(1)} 总数:${waveTotal} 已出:${waveSpawned} 存活僵尸:${zombies.filter(z=>z.alive).length} 阳光:${sun} 植物:${plants.length}`;
+requestAnimationFrame(loop);
+}
+
+function draw(){
+ctx.clearRect(0,0,ca.width,ca.height);
+let sg=ctx.createLinearGradient(0,0,0,BH);sg.addColorStop(0,'#64b5f6');sg.addColorStop(1,'#bbdefb');ctx.fillStyle=sg;ctx.fillRect(0,0,ca.width,BH);
+ctx.fillStyle='#5a8a3c';ctx.fillRect(0,BH,ca.width,ca.height-BH);
+for(let r=0;r<ROWS;r++){let y=gy(r);ctx.fillStyle=r%2===0?'rgba(139,195,100,0.3)':'rgba(100,170,90,0.2)';ctx.fillRect(0,y,ca.width,CH)}
+ctx.strokeStyle='rgba(255,255,255,0.05)';ctx.lineWidth=1;for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)ctx.strokeRect(gx(c),gy(r),CW,CH);
+plants.forEach(p=>p.draw());zombies.forEach(z=>z.draw());bullets.forEach(b=>b.draw());suns.forEach(s=>s.draw());parts.forEach(p=>p.draw());
+if(sel&&mGrid){let g=cell(mx,my);if(g){let x=gx(g.c),y=gy(g.r);
+if(sel==='shovel'){let p=plantAt(g.c,g.r);if(p){ctx.fillStyle='rgba(255,0,0,0.35)';ctx.fillRect(x,y,CW,CH);ctx.strokeStyle='#ff1744';ctx.lineWidth=3;ctx.setLineDash([4,4]);ctx.strokeRect(x,y,CW,CH);ctx.setLineDash([])}}
+else{let blocked=!!plantAt(g.c,g.r);ctx.fillStyle=blocked?'rgba(255,0,0,0.18)':'rgba(255,255,255,0.25)';ctx.fillRect(x,y,CW,CH);ctx.strokeStyle=blocked?'#ff5252':'#fff';ctx.lineWidth=2;ctx.setLineDash([5,5]);ctx.strokeRect(x,y,CW,CH);ctx.setLineDash([])}
+}}
+}
+
+function updateUI(){document.getElementById('sn').textContent=sun;document.querySelectorAll('.cd').forEach(c=>{let t=c.dataset.p;c.classList.toggle('poor',sun<COST[t]);c.classList.toggle('sel',sel===t)})}
+
+// ====== 输入 ======
+let mx=0,my=0,mGrid=false;
+ca.addEventListener('mousemove',e=>{let r=ca.getBoundingClientRect();mx=e.clientX-r.left;my=e.clientY-r.top;mGrid=my>BH});
+ca.addEventListener('click',e=>{
+if(over)return;
+let r=ca.getBoundingClientRect(),cx=e.clientX-r.left,cy=e.clientY-r.top;
+// 收阳光
+for(let s of suns){if(!s.got&&s.hit(cx,cy)){s.got=true;sun+=s.v;return}}
+// 铲子模式：点植物铲除
+if(sel==='shovel'&&cy>BH){
+let g=cell(cx,cy);
+if(g){let p=plantAt(g.c,g.r);if(p){p.alive=false;sun+=Math.floor(COST[p.t]/2);for(let i=0;i<10;i++)parts.push(new Part(p.cx(),p.cy(),'rgba(139,69,19,1)',0.4));}}
+return;
+}
+// 放植物
+if(sel&&cy>BH){let g=cell(cx,cy);if(g&&!plantAt(g.c,g.r)&&sun>=COST[sel]){sun-=COST[sel];plants.push(new Plant(g.c,g.r,sel));for(let i=0;i<8;i++)parts.push(new Part(gx(g.c)+CW/2,gy(g.r)+CH/2,'rgba(255,255,255,0.8)',0.3))}return}
+if(cy>BH)sel=null;
+});
+ca.addEventListener('contextmenu',e=>{e.preventDefault();sel=null});
+document.querySelectorAll('.cd').forEach(c=>{c.addEventListener('click',e=>{e.stopPropagation();if(over)return;let t=c.dataset.p;if(sun<COST[t])return;sel=(sel===t)?null:t})});
+
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
